@@ -8,3 +8,5 @@ artifacts/models/*.log
 artifacts/production_model.json
 sentinelenv/
 .venv/
+frontend/node_modules/
+frontend/.next/

@@ -243,7 +243,11 @@ def rollback_canary(
     except Exception as exc:
         log.warning("Failed to write audit log: %s", exc)
 
-    return {"rolled_back": removed_version is not None, "version": removed_version, "reason": reason}
+    return {
+        "rolled_back": removed_version is not None,
+        "version": removed_version,
+        "reason": reason,
+    }
 
 
 _default_tracker: Optional[CanaryTracker] = None

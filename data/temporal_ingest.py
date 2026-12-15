@@ -57,7 +57,15 @@ def download_elec2(dest: Path = RAW_ELEC2_FILE) -> pd.DataFrame:
     df["target"] = (df["class"].astype(str).str.upper() == "UP").astype(int)
     df = df.drop(columns=["class"])
     df["day"] = pd.to_numeric(df["day"], errors="coerce").fillna(0).astype(int)
-    for col in ["date", "period", "nswprice", "nswdemand", "vicprice", "vicdemand", "transfer"]:
+    for col in [
+        "date",
+        "period",
+        "nswprice",
+        "nswdemand",
+        "vicprice",
+        "vicdemand",
+        "transfer",
+    ]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = df.dropna().reset_index(drop=True)
 

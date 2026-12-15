@@ -71,7 +71,9 @@ def run_benchmark(window_size: int = 500, label_delay_windows: int = 2) -> dict:
     static_model = _fit_model(train_df)
     adaptive_model = _fit_model(train_df)
     ref_window = val_df.copy()
-    ref_probs = adaptive_model.predict_proba(ref_window[ELEC2_FEATURES].to_numpy(dtype=float))[:, 1]
+    ref_probs = adaptive_model.predict_proba(
+        ref_window[ELEC2_FEATURES].to_numpy(dtype=float)
+    )[:, 1]
 
     n_windows = len(stream_df) // window_size
     window_logs: list[dict] = []
@@ -112,8 +114,12 @@ def run_benchmark(window_size: int = 500, label_delay_windows: int = 2) -> dict:
 
         # Only retrain when drift is detected AND delayed labels are available
         if drifted and len(delayed_buffer) > label_delay_windows:
-            labeled_df = pd.concat(delayed_buffer[:-label_delay_windows], ignore_index=True)
-            history_df = pd.concat([history_df, labeled_df], ignore_index=True).tail(25000)
+            labeled_df = pd.concat(
+                delayed_buffer[:-label_delay_windows], ignore_index=True
+            )
+            history_df = pd.concat([history_df, labeled_df], ignore_index=True).tail(
+                25000
+            )
             delayed_buffer = delayed_buffer[-label_delay_windows:]
 
             candidate = _fit_model(history_df)
@@ -186,12 +192,24 @@ def run_benchmark(window_size: int = 500, label_delay_windows: int = 2) -> dict:
         "n_windows": n_windows,
         "window_size": window_size,
         "label_delay_windows": label_delay_windows,
-        "static_mean_acc": round(float(np.mean([w["static_acc"] for w in window_logs])), 4),
-        "static_mean_auc": round(float(np.mean([w["static_auc"] for w in window_logs])), 4),
-        "static_mean_ece": round(float(np.mean([w["static_ece"] for w in window_logs])), 4),
-        "adaptive_mean_acc": round(float(np.mean([w["adaptive_acc"] for w in window_logs])), 4),
-        "adaptive_mean_auc": round(float(np.mean([w["adaptive_auc"] for w in window_logs])), 4),
-        "adaptive_mean_ece": round(float(np.mean([w["adaptive_ece"] for w in window_logs])), 4),
+        "static_mean_acc": round(
+            float(np.mean([w["static_acc"] for w in window_logs])), 4
+        ),
+        "static_mean_auc": round(
+            float(np.mean([w["static_auc"] for w in window_logs])), 4
+        ),
+        "static_mean_ece": round(
+            float(np.mean([w["static_ece"] for w in window_logs])), 4
+        ),
+        "adaptive_mean_acc": round(
+            float(np.mean([w["adaptive_acc"] for w in window_logs])), 4
+        ),
+        "adaptive_mean_auc": round(
+            float(np.mean([w["adaptive_auc"] for w in window_logs])), 4
+        ),
+        "adaptive_mean_ece": round(
+            float(np.mean([w["adaptive_ece"] for w in window_logs])), 4
+        ),
         "retrain_events": retrain_events,
         "rollback_events": rollback_events,
         "windows": window_logs,
@@ -210,7 +228,9 @@ def run_benchmark(window_size: int = 500, label_delay_windows: int = 2) -> dict:
         f"- **SentinelML Adaptive:** Acc `{summary['adaptive_mean_acc']}` | ROC-AUC `{summary['adaptive_mean_auc']}` | ECE `{summary['adaptive_mean_ece']}`",
         f"- **Retrain Events:** `{retrain_events}` | **Canary Rollbacks:** `{rollback_events}`",
     ]
-    (RESULTS_DIR / "temporal_benchmark.md").write_text("\n".join(md_lines), encoding="utf-8")
+    (RESULTS_DIR / "temporal_benchmark.md").write_text(
+        "\n".join(md_lines), encoding="utf-8"
+    )
     return summary
 
 

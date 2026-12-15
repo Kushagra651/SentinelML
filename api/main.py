@@ -309,7 +309,17 @@ def canary_evaluate(
     )
     result = decision.to_dict()
     if decision.decision == "rollback" and auto_rollback:
-        result["rollback_action"] = rollback_canary(
-            reason="; ".join(decision.reasons)
-        )
+        result["rollback_action"] = rollback_canary(reason="; ".join(decision.reasons))
     return result
+
+
+@app.get("/experiments/temporal", tags=["monitoring"])
+def temporal_benchmark_results():
+    """Return measured OpenML Elec2 temporal drift & canary benchmark results."""
+    import json
+    from pathlib import Path
+
+    path = Path("experiments/results/temporal_benchmark.json")
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="temporal_benchmark.json not found")
+    return json.loads(path.read_text(encoding="utf-8"))

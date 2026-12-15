@@ -263,7 +263,9 @@ class FeedbackInput(BaseModel):
     """Delayed ground-truth label submission for an earlier prediction."""
 
     request_id: str = Field(..., description="request_id returned by POST /predict")
-    actual_label: int = Field(..., ge=0, le=1, description="Observed ground-truth (0 or 1)")
+    actual_label: int = Field(
+        ..., ge=0, le=1, description="Observed ground-truth (0 or 1)"
+    )
 
 
 class FeedbackResponse(BaseModel):

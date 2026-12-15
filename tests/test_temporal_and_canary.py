@@ -115,7 +115,9 @@ def test_canary_gate_promote_and_auto_rollback(tmp_path: Path):
     bad_tracker = CanaryTracker()
     for _ in range(25):
         bad_tracker.record_production(latency_ms=10.0)
-        bad_tracker.record_candidate(latency_ms=45.0, shadow_agreed=True, prob_delta=0.02)
+        bad_tracker.record_candidate(
+            latency_ms=45.0, shadow_agreed=True, prob_delta=0.02
+        )
 
     rollback_decision = evaluate_canary_health(
         bad_tracker,
@@ -130,7 +132,9 @@ def test_canary_gate_promote_and_auto_rollback(tmp_path: Path):
     canary_file = tmp_path / "canary_model.json"
     audit_file = tmp_path / "promotion_audit.log"
     canary_file.write_text('{"version": "v_bad"}', encoding="utf-8")
-    rb = rollback_canary(canary_file=canary_file, audit_file=audit_file, reason="latency_slo")
+    rb = rollback_canary(
+        canary_file=canary_file, audit_file=audit_file, reason="latency_slo"
+    )
     assert rb["rolled_back"] is True
     assert not canary_file.exists()
     assert "CANARY_ROLLBACK" in audit_file.read_text(encoding="utf-8")
@@ -141,7 +145,9 @@ def test_api_feedback_and_canary_endpoints():
     get_canary_tracker().reset()
 
     client = TestClient(app)
-    resp = client.post("/feedback", json={"request_id": "missing-id", "actual_label": 1})
+    resp = client.post(
+        "/feedback", json={"request_id": "missing-id", "actual_label": 1}
+    )
     assert resp.status_code == 200
     assert resp.json()["accepted"] is False
 
