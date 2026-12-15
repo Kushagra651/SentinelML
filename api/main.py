@@ -37,7 +37,19 @@ from api.metrics import (
     record_prediction_from_result,
     to_prometheus_text,
 )
-from api.schemas import HealthResponse, PredictionInput, PredictionOutput
+from api.schemas import (
+    FeedbackInput,
+    FeedbackResponse,
+    HealthResponse,
+    PredictionInput,
+    PredictionOutput,
+)
+from monitoring.canary_gate import (
+    evaluate_canary_health,
+    get_canary_tracker,
+    rollback_canary,
+)
+from monitoring.delayed_eval import get_feedback_store
 
 log = logging.getLogger(__name__)
 _START_TIME = time.time()
@@ -150,6 +162,12 @@ def predict_endpoint(req: PredictionInput):
     )
 
     record_prediction_from_result(result)
+    get_feedback_store().record_prediction(
+        request_id=request_id,
+        prob_pos=result.probability_class_1,
+        prediction=result.prediction,
+        model_version=result.model_version,
+    )
 
     try:
         log_prediction_from_result(
@@ -243,3 +261,55 @@ def agent_query(body: dict):
     )
 
     return {"question": question, "answer": answer, "latency_ms": round(latency, 2)}
+
+
+@app.post("/feedback", response_model=FeedbackResponse, tags=["monitoring"])
+def submit_feedback(req: FeedbackInput):
+    """Attach delayed ground-truth label to a prior prediction for online ECE/AUC tracking."""
+    store = get_feedback_store()
+    accepted = store.submit_feedback(
+        request_id=req.request_id,
+        actual_label=req.actual_label,
+    )
+    report = store.evaluate(min_samples=1)
+    return FeedbackResponse(
+        accepted=accepted,
+        request_id=req.request_id,
+        matched_count=report.matched_count,
+        pending_count=report.pending_count,
+        ece=report.ece,
+        calibration_degraded=report.calibration_degraded,
+    )
+
+
+@app.get("/monitoring/calibration", tags=["monitoring"])
+def calibration_status(min_samples: int = 20):
+    """Return delayed-label evaluation & Expected Calibration Error (ECE) report."""
+    return get_feedback_store().evaluate(min_samples=min_samples).to_dict()
+
+
+@app.get("/canary/status", tags=["ops"])
+def canary_status():
+    """Return live shadow/canary traffic telemetry."""
+    return get_canary_tracker().snapshot()
+
+
+@app.post("/canary/evaluate", tags=["ops"])
+def canary_evaluate(
+    mode: str = "shadow",
+    min_samples: int = 20,
+    auto_rollback: bool = True,
+):
+    """Evaluate shadow/canary SLOs and optionally execute automated rollback."""
+    tracker = get_canary_tracker()
+    decision = evaluate_canary_health(
+        tracker=tracker,
+        mode=mode,
+        min_samples=min_samples,
+    )
+    result = decision.to_dict()
+    if decision.decision == "rollback" and auto_rollback:
+        result["rollback_action"] = rollback_canary(
+            reason="; ".join(decision.reasons)
+        )
+    return result

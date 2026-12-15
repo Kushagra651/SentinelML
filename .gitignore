@@ -7,3 +7,4 @@ artifacts/models/*.json
 artifacts/models/*.log
 artifacts/production_model.json
 sentinelenv/
+.venv/

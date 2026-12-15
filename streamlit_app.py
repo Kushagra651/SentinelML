@@ -608,6 +608,104 @@ def page_dashboard():
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 
+def page_temporal_and_canary():
+    st.title("Temporal Drift, Calibration & Canary Gate")
+    st.caption(
+        "OpenML Electricity (Elec2) chronological benchmark (15,500 streaming rows, 2-window label delay) + live calibration & canary endpoints."
+    )
+
+    from pathlib import Path
+
+    bench_path = Path("experiments/results/temporal_benchmark.json")
+    if bench_path.exists():
+        data = json.loads(bench_path.read_text(encoding="utf-8"))
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric(
+            "Adaptive Accuracy",
+            f"{data['adaptive_mean_acc']:.2%}",
+            delta=f"+{(data['adaptive_mean_acc'] - data['static_mean_acc']) * 100:.1f} pts vs static",
+        )
+        c2.metric(
+            "Adaptive ECE",
+            f"{data['adaptive_mean_ece']:.4f}",
+            delta=f"{data['adaptive_mean_ece'] - data['static_mean_ece']:.4f} vs static",
+            delta_color="inverse",
+        )
+        c3.metric("Retrain Events", str(data["retrain_events"]))
+        c4.metric("Canary Rollbacks", str(data["rollback_events"]))
+
+        w_df = pd.DataFrame(data["windows"])
+        col_l, col_r = st.columns(2)
+        with col_l:
+            fig_acc = go.Figure()
+            fig_acc.add_trace(
+                go.Scatter(
+                    x=w_df["window"],
+                    y=w_df["static_acc"],
+                    name="Static Baseline",
+                    line={"dash": "dot"},
+                )
+            )
+            fig_acc.add_trace(
+                go.Scatter(
+                    x=w_df["window"],
+                    y=w_df["adaptive_acc"],
+                    name="SentinelML Adaptive",
+                )
+            )
+            fig_acc.update_layout(
+                title="Accuracy Across Chronological Elec2 Windows",
+                xaxis_title="Window (500 rows/window)",
+                yaxis_title="Accuracy",
+                height=340,
+            )
+            st.plotly_chart(fig_acc, use_container_width=True)
+
+        with col_r:
+            fig_ece = go.Figure()
+            fig_ece.add_trace(
+                go.Scatter(
+                    x=w_df["window"],
+                    y=w_df["static_ece"],
+                    name="Static ECE",
+                    line={"dash": "dot"},
+                )
+            )
+            fig_ece.add_trace(
+                go.Scatter(
+                    x=w_df["window"],
+                    y=w_df["adaptive_ece"],
+                    name="Adaptive ECE",
+                )
+            )
+            fig_ece.update_layout(
+                title="Calibration Error (ECE) Under Concept Drift",
+                xaxis_title="Window (500 rows/window)",
+                yaxis_title="ECE (lower is better)",
+                height=340,
+            )
+            st.plotly_chart(fig_ece, use_container_width=True)
+
+        with st.expander("Raw Window Telemetry"):
+            st.dataframe(w_df, use_container_width=True)
+    else:
+        st.info(
+            "Run `python -m experiments.temporal_benchmark` to generate temporal benchmark results."
+        )
+
+    st.divider()
+    st.subheader("Live API Calibration & Canary Status")
+    col_cal, col_can = st.columns(2)
+    with col_cal:
+        cal = _get("/monitoring/calibration")
+        st.markdown("**Delayed-Label Calibration (`/monitoring/calibration`)**")
+        st.json(cal if cal is not None else {"status": "API offline"})
+    with col_can:
+        can = _get("/canary/status")
+        st.markdown("**Shadow / Canary Telemetry (`/canary/status`)**")
+        st.json(can if can is not None else {"status": "API offline"})
+
+
 def main():
     st.set_page_config(
         page_title="SentinelML",
@@ -624,6 +722,7 @@ def main():
         "🚦 Live Demo": page_live_demo,
         "📋 Logs": page_logs,
         "📊 Dashboard": page_dashboard,
+        "📈 Temporal & Canary": page_temporal_and_canary,
     }
 
     page = st.sidebar.radio(

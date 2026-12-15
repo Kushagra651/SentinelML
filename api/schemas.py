@@ -257,3 +257,21 @@ class ErrorResponse(BaseModel):
     error: str
     detail: Optional[str] = None
     request_id: Optional[str] = None
+
+
+class FeedbackInput(BaseModel):
+    """Delayed ground-truth label submission for an earlier prediction."""
+
+    request_id: str = Field(..., description="request_id returned by POST /predict")
+    actual_label: int = Field(..., ge=0, le=1, description="Observed ground-truth (0 or 1)")
+
+
+class FeedbackResponse(BaseModel):
+    """Response from POST /feedback."""
+
+    accepted: bool
+    request_id: str
+    matched_count: int
+    pending_count: int
+    ece: Optional[float] = None
+    calibration_degraded: bool = False
