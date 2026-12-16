@@ -1,6 +1,6 @@
 # SentinelML
 
-ML monitoring and auto-retraining stack for a GradientBoostingClassifier on UCI Adult Income: model training, inference API, feature drift detection, data quality checks, automated retraining, and full observability via Prometheus + Grafana.
+Production ML monitoring, delayed-label calibration, shadow/canary rollout, and automated retraining stack. Supports both **UCI Adult Income** (tabular serving, drift injection, Airflow DAGs) and **OpenML Electricity (`Elec2`, 45,312 chronological records)** for real-world non-stationary concept drift benchmarking, with Prometheus + Grafana observability and a dark-mode Streamlit control plane.
 
 ---
 
@@ -90,17 +90,20 @@ SentinelML/
 │   ├── metrics.py          # In-process metrics registry (thread-safe singleton)
 │   └── main.py             # FastAPI app: /predict /metrics /logs /model/reload
 ├── data/
-│   ├── ingest.py           # Pull raw DataFrame from DB / CSV / S3
-│   ├── validate.py         # 5 hard + 2 soft checks → ValidationReport
-│   ├── features.py         # FeaturePipeline fit/transform/save/load
-│   └── drift_injector.py   # 6 active drift injectors + 1 no-op (temporal) for testing
+│   ├── ingest.py               # Pull raw UCI Adult DataFrame from DB / CSV / S3
+│   ├── temporal_ingest.py      # Download & chronologically split OpenML Elec2 (45,312 rows)
+│   ├── validate.py             # 5 hard + 2 soft checks → ValidationReport
+│   ├── features.py             # FeaturePipeline fit/transform/save/load
+│   └── drift_injector.py       # 6 active drift injectors + 1 no-op (temporal) for testing
 ├── training/
-│   ├── train.py            # 7-step pipeline → model + pipeline artifacts
-│   ├── evaluate.py         # Held-out eval: metrics, confusion matrix, calibration
-│   └── register_model.py   # gates + ROC-AUC delta check, production_model.json pointer, registry JSON, audit log
+│   ├── train.py                # 7-step pipeline → model + pipeline artifacts
+│   ├── evaluate.py             # Held-out eval: metrics, confusion matrix, calibration
+│   └── register_model.py       # gates + ROC-AUC delta check, production_model.json pointer, registry JSON, audit log
 ├── monitoring/
-│   ├── drift_report.py     # KS / Chi2 / PSI per feature + prediction drift
-│   ├── quality_report.py   # 7 quality checks → QualityReport
+│   ├── drift_report.py         # KS / Chi2 / PSI per feature + prediction drift
+│   ├── delayed_eval.py         # Delayed-label FeedbackStore, ECE, Brier score, entropy shift
+│   ├── canary_gate.py          # Shadow/Canary telemetry tracker & automated SLO rollback
+│   ├── quality_report.py       # 7 quality checks → QualityReport
 │   └── prometheus_exporter.py  # HTTP server exporting all metrics as Prometheus text
 ├── airflow/dags/
 │   ├── training_dag.py         # Weekly full training pipeline
@@ -112,7 +115,9 @@ SentinelML/
 ├── agent/                      # LangGraph agent: tools, graph, prompts, query_logger
 ├── experiments/                # measured experiments + MLflow helper (outputs in results/)
 ├── tests/
-├── streamlit_app.py            # Streamlit dashboard (5 pages)
+├── .streamlit/
+│   └── config.toml             # Dark-mode theme for Streamlit control plane
+├── streamlit_app.py            # Sleek 6-page Streamlit control plane (Overview, Predict, Live Demo, Logs, Grafana, Chat)
 ├── dockerfiles/
 │   ├── Dockerfile.api          # Multi-stage FastAPI image
 │   ├── Dockerfile.airflow      # Extends official Airflow image
@@ -145,6 +150,11 @@ SentinelML/
 | `GET` | `/metrics/summary` | Human-readable metrics snapshot |
 | `POST` | `/model/reload` | Hot-reload model without restart |
 | `GET` | `/logs` | Time-windowed prediction log query |
+| `POST` | `/feedback` | Submit delayed ground-truth label (`request_id`, `actual_label`) for online ECE/AUC tracking |
+| `GET` | `/monitoring/calibration` | Delayed-label calibration report (`matched_count`, `ece`, `brier_score`, `roc_auc`, `calibration_degraded`) |
+| `GET` | `/canary/status` | Live shadow/canary telemetry (`prod_p95_ms`, `cand_p95_ms`, `shadow_agreement_rate`, error rates) |
+| `POST` | `/canary/evaluate` | Evaluate shadow/canary SLOs (`promote` / `hold` / `rollback`) with optional `auto_rollback=true` |
+| `GET` | `/experiments/temporal` | Measured OpenML Elec2 temporal drift & canary benchmark JSON |
 | `POST` | `/agent/query` | Natural-language agent, body `{"question": "...", "stream": false}` |
 
 **Prediction request:**
@@ -213,16 +223,84 @@ Routing: `critical` → Slack + PagerDuty. `warning` → Slack only.
 
 ---
 
+## Temporal Drift, Delayed-Label Calibration & Canary Gate
+
+Real production ML systems face non-stationary concept drift and delayed ground-truth labels (hours or days after inference). SentinelML models this end-to-end:
+
+### 1. Chronological Benchmark (`data/temporal_ingest.py`, `experiments/temporal_benchmark.py`)
+- **Dataset:** OpenML Electricity (`Elec2`, `data_id=151`), **45,312** half-hourly chronological records from the Australian NSW Electricity Market.
+- **Zero-Leakage Chronological Splits:**
+  - `elec2_train.parquet`: first **50%** (`22,656` rows)
+  - `elec2_val.parquet`: next **15%** (`6,796` rows)
+  - `elec2_stream.parquet`: final **35%** (`15,860` rows across market regime shifts)
+- Evaluates **31 streaming windows** (`500` rows/window = `15,500` rows) with a simulated **2-window (`1,000`-row) label delay**.
+
+### 2. Label-Free Early Warning & Delayed Calibration (`monitoring/delayed_eval.py`)
+- **Before labels arrive:** `compute_uncertainty_shift()` tracks prediction confidence drops and Shannon entropy spikes (`compute_binary_entropy()`) against the reference distribution.
+- **When delayed labels arrive (`POST /feedback`):** Thread-safe `FeedbackStore` joins `request_id` predictions with ground truth to compute **Expected Calibration Error (`compute_ece`)**, **Brier score**, **ROC-AUC**, **F1**, and average label delay, flagging `calibration_degraded` when `ECE > ECE_ALERT_THRESHOLD` (`0.08`).
+
+### 3. Shadow / Canary Rollout & Automated Rollback (`monitoring/canary_gate.py`)
+Every retrained candidate is validated against production SLOs via `CanaryTracker` and `evaluate_canary_health()` before promotion:
+- **Latency SLO:** candidate p95 latency ≤ `1.5x` production p95 (`max_latency_ratio = 1.5`)
+- **Error Rate SLO:** candidate error rate ≤ `2.0%` (`max_error_rate = 0.02`)
+- **Shadow Agreement SLO:** candidate/production class agreement ≥ `80%` (`min_shadow_agreement = 0.80`)
+- **Calibration SLO:** candidate ECE regression ≤ `+0.03` (`max_ece_regression = 0.03`)
+- On violation, `rollback_canary()` removes `artifacts/canary_model.json` and records a `CANARY_ROLLBACK` entry in `artifacts/models/promotion_audit.log`.
+
+---
+
+## Streamlit Control Plane
+
+`streamlit_app.py` provides a dark-mode 6-page operational UI:
+1. **📈 Overview & Notes** — KPI strip, interactive Plotly Accuracy & ECE charts across all 31 chronological Elec2 windows (with Canary Rollback markers), Engineering Notes & Measured Metrics cards, and live `/monitoring/calibration` + `/canary/status` feeds.
+2. **🎯 Predict** — Live 14-feature inference form with confidence gauge.
+3. **🚦 Live Demo** — Configurable traffic burst generator for Prometheus/Grafana load testing.
+4. **📋 Logs** — Filterable prediction log table.
+5. **📊 Grafana** — Embedded Grafana dashboard view.
+6. **🤖 Agent Chat** — Streaming SSE LangGraph agent for natural-language pipeline diagnostics.
+
+Run locally alongside the API:
+```bash
+uvicorn api.main:app --host 127.0.0.1 --port 8000
+streamlit run streamlit_app.py --server.port 8501
+```
+
+---
+
 ## Measured results
 
-All numbers come from `experiments/` (details in `experiments/results/`).
+All numbers come from `experiments/` (reproducible outputs in `experiments/results/`).
 
-| Item | Result |
-|---|---|
-| Held-out test accuracy / ROC-AUC (n=15,060) | 86.67% [86.10, 87.18] / 0.9212 [0.9164, 0.9257] |
-| Severe synthetic drift | accuracy 86.67% -> 79.96%; retraining recovers to 85.35% |
-| Serving, 1 uvicorn worker, same-machine client | ~48-52 req/s; p95 298 ms at 10 users, 2.5 s at 100 users; 0% errors |
-| Detector false-alarm rate, W=1000 | 44% (current rule), 6.5% (Bonferroni) |
+| Benchmark / Metric | Baseline / Before | SentinelML / After |
+|---|---|---|
+| **Elec2 Temporal Stream Accuracy** (`n=15,500`, 2-window label delay) | `0.6299` (Static) | **`0.7448`** (+11.5 pts Adaptive) |
+| **Elec2 Temporal Stream ROC-AUC** | `0.8424` (Static) | **`0.8487`** (Adaptive) |
+| **Elec2 Calibration Error (ECE)** under concept drift | `0.3005` (Static) | **`0.1552`** (-48.4% reduction) |
+| **Elec2 Retrain & Canary Rollout Events** | — | **`29` retrains / `1` SLO rollback** |
+| **UCI Adult Held-out Test** (`n=15,060`) | — | `86.67%` Acc `[86.10, 87.18]` / `0.9212` ROC-AUC `[0.9164, 0.9257]` |
+| **Severe Synthetic Covariate Drift Recovery** | `86.67% -> 79.96%` | **`85.35%`** after auto-retraining |
+| **Detector False-Alarm Rate** (`W=1,000`, 14 features) | `44.0%` (uncorrected) | **`6.5%`** (Bonferroni + PSI gate) |
+| **Serving Load Test** (`1` uvicorn worker, `10` concurrent users) | — | `~48-52 req/s`, `298 ms` p95 (`2.5s` @ 100 users), `0%` errors |
+
+---
+
+## Testing & CI Verification
+
+```bash
+# Lint & Format
+ruff check .
+black --check .
+
+# Type Check
+mypy api/ data/ training/ monitoring/ alerting/ --ignore-missing-imports --no-strict-optional --explicit-package-bases
+
+# Unit & Integration Tests
+pytest tests/test_temporal_and_canary.py tests/test_drift_correction.py tests/test_smoke.py -v
+
+# Re-run Elec2 Temporal Drift & Canary Benchmark
+python -m data.temporal_ingest
+python -m experiments.temporal_benchmark
+```
 
 ## Development
 
