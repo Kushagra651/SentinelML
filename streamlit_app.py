@@ -255,10 +255,13 @@ def _render_sidebar():
     st.sidebar.markdown("🟢 **Canary & ECE Gate** — `Active`")
 
     with st.sidebar.expander("Docker Stack Health (Optional)"):
-        for svc in SERVICES[1:]:
-            alive = _check_service(svc["url"])
-            icon = "🟢" if alive else "⚪"
-            st.markdown(f"{icon} **{svc['name']}** (`:{svc['port']}`)")
+        if st.button("Check Docker Stack", use_container_width=True):
+            for svc in SERVICES[1:]:
+                alive = _check_service(svc["url"])
+                icon = "🟢" if alive else "⚪"
+                st.markdown(f"{icon} **{svc['name']}** (`:{svc['port']}`)")
+        else:
+            st.caption("Click above only when Docker Compose is running.")
 
     st.sidebar.divider()
     if st.sidebar.button("🔄 Refresh Status", use_container_width=True):
