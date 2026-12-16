@@ -37,7 +37,7 @@ import streamlit as st
 
 API_BASE = "http://localhost:8000"
 GRAFANA_BASE = "http://localhost:3000"
-GRAFANA_DASHBOARD_UID = "ml-monitoring-mai"
+GRAFANA_DASHBOARD_UID = "ml-monitoring-main"
 
 SERVICES = [
     {"name": "ML API", "url": f"{API_BASE}/health", "port": 8000},
